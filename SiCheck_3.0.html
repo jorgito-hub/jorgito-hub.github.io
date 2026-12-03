@@ -6818,7 +6818,12 @@ function recibirLlaveDeTurno(inputFile) {
         localStorage.setItem(CLAVE_NOVEDADES, JSON.stringify(novedadesFusionadas));
       } catch (e) {
         console.error("Error importando datos de la llave de turno:", e);
-        alert("⚠️ Ocurrió un error importando la llave. Intenta de nuevo.");
+        // 🩺 Decir qué falló (antes era un aviso genérico sin pistas).
+        const lleno = e && (e.name === "QuotaExceededError" || /quota/i.test(e.message || ""));
+        const lugar = ((e && e.stack) || "").split("\n").slice(1, 3).map(l => l.trim()).join(" | ");
+        alert(lleno
+          ? "⚠️ No se pudo importar la llave: el almacenamiento del navegador está lleno.\n\nToma una captura de este mensaje y envíasela a Jorge Quintana."
+          : `⚠️ Ocurrió un error importando la llave:\n${e && e.name}: ${e && e.message}\n${lugar}\n\nToma una captura de este mensaje y envíasela a Jorge Quintana.`);
         inputFile.value = "";
         return;
       }
