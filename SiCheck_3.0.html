@@ -6450,6 +6450,37 @@ function esClaveDeLlaveSiCheck(k) {
   return CLAVES_LLAVE_SICHECK.includes(k) || k.startsWith("check_bloqueado_") || k.startsWith("contador_");
 }
 
+// Combina una clave "simple" de la llave con lo que ya hay en este equipo,
+// sin que un dato viejo reemplace a uno más nuevo. Devuelve el valor a
+// guardar, o null para dejar el local tal cual.
+function combinarClaveDeLlave(k, local, entrante) {
+  if (entrante == null) return null;
+  const json = t => { try { return JSON.parse(t); } catch (e) { return null; } };
+  // Un bloqueo de botón ya vencido no sirve de nada: se descarta.
+  if (k.startsWith("check_bloqueado_") && !((json(entrante)?.desbloqueo || 0) > Date.now())) return null;
+  if (local == null) return entrante;
+  // Bitácora de checklists: se unen los registros de ambos lados.
+  if (k === "checklistLogTI_v1") {
+    const porId = new Map();
+    [...(json(local) || []), ...(json(entrante) || [])].forEach(x => { if (x && x.id) porId.set(x.id, porId.get(x.id) || x); });
+    return JSON.stringify(Array.from(porId.values()));
+  }
+  // Dashboard: gana el guardado más reciente.
+  if (k === "soc_dashboard_data") {
+    return (json(entrante)?.fechaGuardado || 0) > (json(local)?.fechaGuardado || 0) ? entrante : null;
+  }
+  // Bloqueo de botones: se conserva el que dura más.
+  if (k.startsWith("check_bloqueado_")) {
+    return (json(entrante)?.desbloqueo || 0) > (json(local)?.desbloqueo || 0) ? entrante : null;
+  }
+  // Marcas de tiempo y contadores: se queda el valor mayor.
+  if (k === "statExpiracion" || k === "informeTurnoDescargadoHasta" || k.startsWith("contador_")) {
+    return Number(entrante) > Number(local) ? entrante : null;
+  }
+  // Cualquier otra (sesión, entrega de llave): se conserva la de este equipo.
+  return null;
+}
+
 function construirDatosLlaveTurno(forzada) {
   if (!window.usuarioSeleccionado || typeof obtenerLimitesTurno !== "function") return null;
 
@@ -6702,24 +6733,8 @@ function recibirLlaveDeTurno(inputFile) {
       return;
     }
 
-    // 🗓️ Misma regla que antes: válida en la jornada en que se generó y en
-    // la jornada inmediatamente siguiente.
-    const jornadaActual = parseInt(document.getElementById("numeroJornada")?.textContent || "", 10);
-    const jornadaLlave = parseInt(meta.jornada, 10);
-    const coincide =
-      !isNaN(jornadaActual) && !isNaN(jornadaLlave) &&
-      (jornadaLlave === jornadaActual || jornadaLlave === jornadaActual - 1);
-
-    if (!coincide) {
-      alert(
-        `⚠️ Esta llave corresponde a la jornada ${meta.jornada ?? "?"} ` +
-        `(turno ${meta.turno || "?"}${meta.forzada ? ", FORZADA" : ""}, generada por ${meta.generadoPor || "?"}).\n` +
-        `Solo se aceptan llaves de la jornada actual (${isNaN(jornadaActual) ? "?" : jornadaActual}) ` +
-        `o de la jornada anterior (${isNaN(jornadaActual) ? "?" : jornadaActual - 1}).`
-      );
-      inputFile.value = "";
-      return;
-    }
+    // 🗓️ Se acepta una llave de cualquier día y turno: sus datos se SUMAN a
+    // los que ya existen y nunca reemplazan información más reciente.
 
     // 🔒 Los grupos MG (Managua) y LN (León) no intercambian llaves entre
     // sí: así ninguna llave puede forzar la visualización de novedades del
@@ -6762,8 +6777,9 @@ function recibirLlaveDeTurno(inputFile) {
             localStorage.setItem(k, JSON.stringify(Array.from(porId.values())));
             return;
           }
-          // El resto (checklists, dashboard, etc.) sí se reemplaza tal cual.
-          localStorage.setItem(k, payload[k]);
+          // El resto tampoco pisa lo más reciente (la llave puede ser vieja).
+          const valor = combinarClaveDeLlave(k, localStorage.getItem(k), payload[k]);
+          if (valor != null) localStorage.setItem(k, valor);
         });
 
         // 🪦 Primero se fusionan las eliminaciones (unión por id) — así se
